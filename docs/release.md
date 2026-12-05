@@ -52,6 +52,18 @@ after the browser closes. An inaccessible HA address needs correction in HA's
 network settings or the advanced artwork address control; a browser's successful
 connection does not prove that the ESP can reach it.
 
+## Automatic GitHub releases
+
+A push to the default branch publishes the integration after the host, HA,
+editor, distribution and seven firmware checks pass. CI tags the tested commit
+with the manifest version (for example, `0.9.1`) and attaches the validated
+`esp_deck.zip`, `SHA256SUMS` and `release.json`. GitHub marks the newest stable
+version **Latest**. Alpha, beta and RC versions are published as prereleases.
+
+Bump the integration and frontend versions together to ship a new package.
+Rerunning CI for an already published version preserves its tag and assets.
+A failed upload can be retried from the Actions run to complete the draft.
+
 ## HACS boundary
 
 `hacs.json` selects a ZIP release named `esp_deck.zip`, with HA minimum 2026.10.1.
@@ -64,8 +76,7 @@ and [ZIP/minimum-version settings](https://www.hacs.xyz/docs/publish/start/).
 The owner published [dochevviktor/esp-deck](https://github.com/dochevviktor/esp-deck).
 Its documentation/issue URLs and `@dochevviktor` maintainer are now in the local
 manifest. Pinned Hassfest and the actual upstream HACS local schemas pass.
-Full online HACS validation/install/update and a published release are separate
-gates; local validation does not claim that the amended worktree is pushed.
+Full online HACS validation and HACS install/update have their own acceptance gates.
 
 `check_distribution.py` runs the actual upstream Hassfest image and imports the
 actual HACS manifest schemas from its action image. Both images are pinned by
