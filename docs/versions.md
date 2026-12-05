@@ -14,6 +14,7 @@ credentials, C6 pin assignments and device-specific workarounds were not copied.
 | Native test compiler | GCC 16.1.1 (20260515, Red Hat 16.1.1-2) |
 | Python Stream Deck reference | 0.10.0, commit `43666bb454186d1d7adeba9402f689449705d0b9` |
 | Pillow / BMP fixtures | 12.3.0 |
+| PNG fixture encoder | Python `zlib-ng==1.1.0` supplies the compressor for Pillow and hand-built fixture streams |
 | Runtime label font | DejaVu Sans 2.37, TTF SHA-256 `7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954`; bundled with release license |
 | Glyph rasterizer | ESPHome 2026.9.0 `glyph_to_glyphinfo`, freetype-py 2.5.1 / bundled FreeType 2.13.2 (existing locked Python dependency) |
 | PNG inflate/CRC engine | miniz 1.15 from ESPHome's pngle 1.1.0 dependency, source `b1c68193f1d3f8642b3e0e095d457a828038e6fb`; vendored hashes/portable-load patch in `components/stream_deck/third_party/manifest.json` |

@@ -5,12 +5,13 @@ from io import BytesIO
 import json
 from pathlib import Path
 import struct
-import zlib
 
-from PIL import Image
+from PIL import Image, PngImagePlugin
+from zlib_ng import zlib_ng as zlib
 from generate_reference_fixtures import asymmetric_image
 
 ROOT = Path(__file__).resolve().parents[1]
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def chunk(name, data):
@@ -18,8 +19,18 @@ def chunk(name, data):
 
 
 def png(width, height, depth, color, compressed, before=b"", after=b"", interlace=0):
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, interlace))
+    return (PNG_SIGNATURE + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, interlace))
             + before + chunk(b"IDAT", compressed) + after + chunk(b"IEND", b""))
+
+
+def pillow_png(image, **options):
+    """Keep Pillow's scanline filters and metadata, using the pinned IDAT encoder."""
+    chunks = PngImagePlugin.getchunks(image, **options)
+    idat = b"".join(data for name, data, _ in chunks if name == b"IDAT")
+    first_idat = next(i for i, (name, _, _) in enumerate(chunks) if name == b"IDAT")
+    encoded = [chunk(name, data) for name, data, _ in chunks if name != b"IDAT"]
+    encoded.insert(first_idat, chunk(b"IDAT", zlib.compress(zlib.decompress(idat))))
+    return PNG_SIGNATURE + b"".join(encoded)
 
 
 def generate():
@@ -40,12 +51,11 @@ def generate():
                         ("grey", Image.frombytes("L", (13, 7), bytes(range(91)))),
                         ("grey_alpha", Image.frombytes("LA", (7, 9), bytes(range(126)))),
                         ("maximum", Image.new("RGBA", (256, 256), (31, 90, 185, 127)))):
-        stream = BytesIO(); image.save(stream, format="PNG"); good(name, stream.getvalue())
+        good(name, pillow_png(image))
     palette = Image.new("P", (17, 11))
     palette.putpalette([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0] + [0] * (768 - 12))
     palette.putdata([n % 4 for n in range(17 * 11)])
-    stream = BytesIO(); palette.save(stream, format="PNG", bits=2, transparency=bytes([255, 128, 0, 255]))
-    good("palette2", stream.getvalue())
+    good("palette2", pillow_png(palette, bits=2, transparency=bytes([255, 128, 0, 255])))
     for depth in (1, 2, 4):
         good(f"grey{depth}", png(8, 1, depth, 0, zlib.compress(b"\0" + bytes([0x1b, 0xe4, 0x12, 0xab])[:depth])))
     # Exercise every PNG row filter; Pillow independently checks the hand-built stream.
@@ -111,7 +121,7 @@ def generate():
     }
     for name, data in cases.items():
         files["invalid_" + name + ".png"] = data; invalid.append("invalid_" + name)
-    manifest = {"method": "Pillow plus PNG chunks/zlib; Pillow independently verifies decoded RGBA except documented 16-bit normalization",
+    manifest = {"method": "Pillow and hand-built PNG chunks with the pinned zlib-ng encoder. Pillow verifies decoded RGBA except documented 16-bit normalization.",
                 "valid": valid, "invalid": invalid,
                 "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
     files["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()

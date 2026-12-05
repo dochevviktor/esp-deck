@@ -33,6 +33,9 @@ def run(command, logfile, *, env=None):
     with logfile.open("w") as output:
         result = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, env=env)
     print(f"{logfile.stem}: {'passed' if result.returncode == 0 else 'FAILED'}; {logfile.relative_to(ROOT)}", flush=True)
+    if result.returncode and env is None:
+        # Surface local validator diagnostics in CI. The authenticated run keeps its private log.
+        print(logfile.read_text(errors="replace")[-4000:], flush=True)
     return result.returncode == 0
 
 
@@ -45,12 +48,18 @@ def main():
     parent = ROOT / ".build/distribution"
     parent.mkdir(parents=True, exist_ok=True)
     staged = Path(tempfile.mkdtemp(prefix="validation-", dir=parent))
-    shutil.copytree(ROOT / "custom_components", staged / "custom_components",
+    workspace = staged / "workspace"
+    shutil.copytree(ROOT / "custom_components", workspace / "custom_components",
                     ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("hacs.json", "README.md", "LICENSE"):
-        shutil.copyfile(ROOT / name, staged / name)
+        shutil.copyfile(ROOT / name, workspace / name)
+    # A capability-dropped Docker container can have a different UID from the runner.
+    # Expose only its read-only inputs. The parent and validator logs stay private.
+    workspace.chmod(0o755)
+    for path in workspace.rglob("*"):
+        path.chmod(0o755 if path.is_dir() else 0o644)
     base = [args.runtime, "run", "--rm", "--cap-drop=all", "--security-opt=no-new-privileges",
-            "-v", f"{staged}:/github/workspace:ro,Z"]
+            "-v", f"{workspace}:/github/workspace:ro,Z"]
     success = run([*base, HASSFEST], staged / "hassfest.log")
     success = run([*base, "--entrypoint", "python3", HACS, "-c", SCHEMAS], staged / "hacs-schemas.log") and success
     results = {"hassfest_image": HASSFEST, "hacs_schema_image": HACS, "local_passed": success,
