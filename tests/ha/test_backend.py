@@ -17,7 +17,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from custom_components.esp_deck import adapter, api
-from custom_components.esp_deck.config_flow import ESPDeckConfigFlow
+from custom_components.esp_deck.config_flow import ESPDeckConfigFlow, ESPDeckOptionsFlow
 from custom_components.esp_deck.const import DEFAULT_VISUAL, SIGNATURES
 from custom_components.esp_deck.controller import DeckController
 from custom_components.esp_deck.diagnostics import async_get_config_entry_diagnostics
@@ -289,6 +289,71 @@ async def test_guided_flow_checks_signature_and_explicit_handoff(deck):
     result = await flow.async_step_handoff({"exclusive_control": True, "preset_entity": "light.lab", "label": "Lab"})
     assert result["type"] == "create_entry"
     assert result["data"]["initial_entity"]["entity_id"] == "light.lab"
+
+
+@pytest.mark.asyncio
+async def test_dropdown_setup_and_options_offer_entity_values(deck):
+    source = "select.monitor"
+    deck.hass.states.async_set(source, "DP", {"options": ["DP", "HDMI1"]})
+    flow = ESPDeckConfigFlow()
+    flow.hass, flow.context = deck.hass, {"source": "user"}
+    await flow.async_step_user({"device_id": deck.device.id})
+    handoff = {"exclusive_control": True, "preset_entity": source, "label": "Monitor"}
+    result = await flow.async_step_handoff(handoff)
+    assert result["data_schema"].schema["option"].config["options"] == ["DP", "HDMI1"]
+    result = await flow.async_step_handoff({**handoff, "option": "HDMI1"})
+    assert result["data"]["initial_option"] == "HDMI1"
+
+    await start(deck)
+    options = ESPDeckOptionsFlow()
+    options.hass, options.handler = deck.hass, deck.entry.entry_id
+    binding = {"key": "1", "entity_id": source, "label": "DP", "apply": False}
+    result = await options.async_step_binding(binding)
+    assert result["errors"] == {"option": "choose_select_option"}
+    result = await options.async_step_binding({**binding, "option": "DP"})
+    assert result["type"] == "create_entry"
+    assert deck.repo.data["draft"]["keys"][1]["press"]["data"] == {"option": "DP"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["select", "input_select"])
+async def test_dropdown_bindings_and_feedback_follow_the_reported_option(deck, domain):
+    source = f"{domain}.monitor"
+    attributes = {"options": ["DP", "HDMI1", "on"]}
+    deck.hass.states.async_set(source, "DP", attributes)
+    calls = []
+
+    async def choose(call):
+        calls.append(dict(call.data))
+
+    deck.hass.services.async_register(domain, "select_option", choose)
+    await start(deck)
+    preset = {"entry_id": deck.entry.entry_id, "entity_id": source, "label": "Monitor"}
+    for fields in ({}, {"option": "hdmi1"}):
+        with pytest.raises(LayoutError, match="invalid_select_option"):
+            await api.execute(deck.hass, "preset", {**preset, **fields})
+    layout = empty_layout()
+    for index, option in enumerate(["DP", "HDMI1"]):
+        layout["keys"][index] = (await api.execute(deck.hass, "preset", {**preset, "option": option}))["key"]
+    # A release-only binding also supplies the option for feedback.
+    second = layout["keys"][1]
+    second["release"], second["press"] = second["press"], None
+    await apply(deck, layout)
+
+    def colors():
+        return [deck.controller.sent.get(i, {}).get("visual", {}).get("background_color") for i in (0, 1)]
+
+    active, base, unavailable = "#176B32", "#000000", "#5C2525"
+    await wait_until(lambda: colors() == [active, base])
+    assert not calls
+    edge(deck, 1, "press", "pressed")
+    edge(deck, 1, "release", "released")
+    await wait_until(lambda: calls == [{"option": "HDMI1", "entity_id": [source]}])
+    assert colors() == [active, base]
+    for value, expected in (("HDMI1", [base, active]), ("on", [base, base]), ("unknown", [unavailable] * 2),
+                            ("DP", [active, base]), ("unavailable", [unavailable] * 2)):
+        deck.hass.states.async_set(source, value, attributes)
+        await wait_until(lambda: colors() == expected)
 
 
 @pytest.mark.asyncio

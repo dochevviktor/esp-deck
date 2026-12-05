@@ -1,6 +1,6 @@
 # Installation and release qualification (P9)
 
-ESP Deck 0.9.0 packages the HA integration and its bundled editor as `esp_deck.zip`.
+ESP Deck packages the HA integration and its bundled editor as `esp_deck.zip`.
 It does not contain ESP firmware, Wi-Fi/API credentials, lab data or test tools.
 The supported HA minimum is **2026.10.1**, also the current stable release checked
 on 2026-10-11. One version therefore covers both minimum and current in this run;
@@ -25,8 +25,8 @@ npm run check --prefix frontend
 .venv/bin/python tools/check_distribution.py
 ```
 
-Outputs are ignored under `.build/release/0.9.0/`: `esp_deck.zip`, `SHA256SUMS`
-and a per-file `release.json`. The archive is deterministic for identical inputs.
+The build writes `esp_deck.zip`, `SHA256SUMS` and a per-file `release.json`
+under `.build/release/<version>/`. The archive is deterministic for identical inputs.
 Its explicit allowlist contains only the integration modules, manifest, services,
 English translations, compiled editor, font/project licences, notice and local
 brand images. Filesystem symlinks and unexpected Python modules fail the build.
@@ -89,7 +89,7 @@ step, not implied by supporting a custom repository.
 ## Repeat the artifact and lifecycle tests
 
 ```sh
-.venv/bin/python tools/ha_lab.py up --fresh --artifact .build/release/0.9.0/esp_deck.zip
+.venv/bin/python tools/ha_lab.py up --fresh --artifact .build/release/0.9.1/esp_deck.zip
 .venv/bin/python tools/ha_lab.py test
 ```
 
@@ -101,7 +101,7 @@ host USB device or GitHub account participates.
 To update an already running owned lab without rebuilding the virtual deck:
 
 ```sh
-.venv/bin/python tools/ha_release.py .build/release/0.9.0/esp_deck.zip
+.venv/bin/python tools/ha_release.py .build/release/0.9.1/esp_deck.zip
 .venv/bin/python tools/ha_lab.py test
 .venv/bin/python tools/ha_lab.py test-release  # Only the four P9 lifecycle cases
 ```

@@ -6,7 +6,7 @@ import math
 import re
 from urllib.parse import urlsplit
 
-from .const import DEFAULT_VISUAL, POSITION_DEFAULTS, KEY_COUNT, MAX_LAYOUT_BYTES
+from .const import DEFAULT_VISUAL, POSITION_DEFAULTS, KEY_COUNT, MAX_LAYOUT_BYTES, PRESET_DOMAINS, SELECT_DOMAINS
 
 
 class LayoutError(ValueError):
@@ -168,13 +168,46 @@ def key_config(value):
             raise LayoutError("competing_bindings")
         result["navigation"] = dict(nav)
     if (rule := value.get("state")) is not None:
-        mapping(rule, ("entity", "on", "off", "unavailable"), ("entity",))
-        result["state"] = {"entity": entity_ref(rule["entity"]),
-                           **{state: visual(rule.get(state, {}), partial=True)
-                              for state in ("on", "off", "unavailable")}}
-        for state in ("on", "off", "unavailable"):
-            visual({**result["visual"], **result["state"][state]})
+        mapping(rule, ("entity", "on", "off", "unavailable", "selected"), ("entity",))
+        source = entity_ref(rule["entity"])
+        variants = ["on", "off", "unavailable"]
+        if "selected" in rule:
+            if source["entity_id"].partition(".")[0] not in SELECT_DOMAINS:
+                raise LayoutError("invalid_select_source")
+            variants.append("selected")
+        result["state"] = {"entity": source}
+        for variant in variants:
+            patch = visual(rule.get(variant, {}), partial=True)
+            visual({**result["visual"], **patch})
+            result["state"][variant] = patch
     return result
+
+
+def state_variant(key, state):
+    """Resolve a live state to a visual patch, or None for the base appearance."""
+    if state in (None, "unknown", "unavailable"):
+        return "unavailable"
+    rule = key["state"]
+    if "selected" not in rule:
+        return state if state in ("on", "off") else "unavailable"
+    source = rule["entity"]
+    action_name = source["entity_id"].partition(".")[0] + ".select_option"
+    for edge in ("press", "release"):
+        binding = key[edge]
+        if not binding or binding["action"] != action_name or not isinstance(binding["data"].get("option"), str):
+            continue
+        for target in binding["target"]["entity_id"]:
+            field = "registry_id" if "registry_id" in source and "registry_id" in target else "entity_id"
+            if target[field] == source[field]:
+                return "selected" if state == binding["data"]["option"] else None
+    return None
+
+
+def key_visuals(key):
+    yield key["visual"]
+    for variant, patch in (key["state"] or {}).items():
+        if variant != "entity":
+            yield patch
 
 
 def validate_layout(value):
@@ -265,7 +298,7 @@ def require_capabilities(layout, capabilities):
     for key in all_keys(layout):
         if key.get("navigation") and layout["version"] != 2:
             raise LayoutError("navigation_requires_pages")
-        for appearance in (key["visual"], *((key["state"] or {}).get(s, {}) for s in ("on", "off", "unavailable"))):
+        for appearance in key_visuals(key):
             if not capabilities.get("positioning") and any(
                     field in appearance and appearance[field] != default for field, default in POSITION_DEFAULTS.items()):
                 raise LayoutError("firmware_upgrade_required")
@@ -285,18 +318,25 @@ def references(layout):
                 yield from key[edge]["target"]["entity_id"]
 
 
-def entity_preset(entity, label):
+def entity_preset(entity, label, option=None):
     """Simple actual-state presets; complex logic stays in HA scripts."""
     ref = entity_ref(entity)
     domain = ref["entity_id"].split(".", 1)[0]
-    if domain not in ("light", "switch", "input_boolean", "script", "scene"):
+    if domain not in PRESET_DOMAINS:
         raise LayoutError("unsupported_preset")
-    toggle = domain in ("light", "switch", "input_boolean")
-    key = {"visual": {"text": label}, "press": {
-        "action": f"{domain}.{'toggle' if toggle else 'turn_on'}", "target": {"entity_id": ref},
-    }}
-    if toggle:
-        key["state"] = {"entity": ref, "on": {"background_color": "#176B32"},
-                        "off": {"background_color": "#202020"},
-                        "unavailable": {"background_color": "#5C2525", "text": "Unavailable"}}
+    press = {"target": {"entity_id": ref}}
+    key = {"visual": {"text": label}, "press": press}
+    if domain in ("script", "scene"):
+        press["action"] = f"{domain}.turn_on"
+    else:
+        rule = {"entity": ref, "unavailable": {"background_color": "#5C2525", "text": "Unavailable"}}
+        key["state"] = rule
+        if domain in SELECT_DOMAINS:
+            if not isinstance(option, str):
+                raise LayoutError("invalid_select_option")
+            press.update(action=f"{domain}.select_option", data={"option": option})
+            rule["selected"] = {"background_color": "#176B32"}
+        else:
+            press["action"] = f"{domain}.toggle"
+            rule.update(on={"background_color": "#176B32"}, off={"background_color": "#202020"})
     return key_config(key)

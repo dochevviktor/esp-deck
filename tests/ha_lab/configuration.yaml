@@ -25,7 +25,22 @@ input_boolean:
   lab_lamp:
     name: Lab lamp state
     initial: false
+input_select:
+  monitor_input:
+    options: ["DP", "HDMI1", "HDMI 2"]
+    initial: DP
 template:
+  - select:
+      - name: Monitor Source
+        unique_id: esp_deck_lab_monitor_source
+        state: "{{ states('input_select.monitor_input') }}"
+        options: "{{ state_attr('input_select.monitor_input', 'options') }}"
+        select_option:
+          action: input_select.select_option
+          target:
+            entity_id: input_select.monitor_input
+          data:
+            option: "{{ option }}"
   - light:
       - name: Example Lamp
         unique_id: esp_deck_lab_lamp

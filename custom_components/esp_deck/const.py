@@ -7,6 +7,8 @@ MAX_REVISION = 2_147_483_647
 MAX_LAYOUT_BYTES = 131_072
 EVENT_KEY = "esp_deck_key"
 SIGNAL_STATUS = "esp_deck_status_{}"
+SELECT_DOMAINS = ("select", "input_select")
+PRESET_DOMAINS = ("light", "switch", "input_boolean", "script", "scene", *SELECT_DOMAINS)
 P4_AUTOMATION_IDS = {
     "stream_deck_replay_layout", "stream_deck_key_0_press", "stream_deck_key_0_release",
 }

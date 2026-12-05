@@ -1,10 +1,10 @@
 import {renderPreview} from "./preview.js";
-import {blankKey, defaults, positioning, rearrange, previewVisual, pageKeys, allKeys} from "./layout.js";
+import {blankKey, defaults, positioning, rearrange, previewVisual, pageKeys, allKeys,
+  entityId, selectAction, boundSelectOption, newStateRule} from "./layout.js";
 import {decodeArtwork} from "./png.js";
 
 const fonts = ESP_DECK_FONTS;
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const entityId = ref => typeof ref === "string" ? ref : ref?.entity_id || "";
 const messages = {
   draft_conflict: "This draft changed in another window. Export your edits or reload the saved draft before saving again.",
   artwork_busy: "The artwork queue is full. Try again shortly.", artwork_library_full: "The artwork library is full. Remove unused artwork in Library settings.",
@@ -12,6 +12,7 @@ const messages = {
   invalid_image: "This file is damaged or unsupported. Choose a valid PNG or JPEG.", animated_image: "Animated images are not supported. Choose a still PNG or JPEG.",
   upload_too_large: "Choose an image smaller than 10 MiB.", image_dimensions_exceeded: "Images can be up to 4096 × 4096 pixels.",
   invalid_text: "Labels can contain up to 48 characters and 96 UTF-8 bytes.", artwork_not_found: "The artwork is missing from this deck’s library. Upload it again before applying.",
+  invalid_select_option: "Choose an option currently offered by the target entity.",
   entry_not_loaded: "This deck is not loaded. Open integration settings to repair its connection.",
   artwork_origin_required: "Set the Home Assistant artwork address in Library settings. It must match an origin allowed by the device firmware.",
   artwork_missing: "Artwork is no longer cached on the deck. Retry synchronization to send it again.",
@@ -29,7 +30,18 @@ class ESPDeckPanel extends HTMLElement {
     this.variant = "base"; this.history = []; this.images = new Map(); this.previewEpoch = 0; this.busy = false;
     this.onLeave = event => {if (this.dirty) {event.preventDefault(); event.returnValue = "";}};
   }
-  set hass(value) {this._hass = value; if (this.isConnected && !this.started) this.start();}
+  set hass(value) {
+    const previous = this._hass;
+    this._hass = value;
+    if (this.isConnected && !this.started) this.start();
+    else if (previous?.states !== value.states) {
+      for (const select of this.$$("select[data-option-entity]")) {
+        const id = select.dataset.optionEntity;
+        if (previous?.states[id]?.attributes.options !== value.states[id]?.attributes.options)
+          this.fillOptions(select, select.selectedIndex > 0 ? select.value : undefined);
+      }
+    }
+  }
   get hass() {return this._hass;}
   connectedCallback() {window.addEventListener("beforeunload", this.onLeave); if (this.hass && !this.started) this.start();}
   disconnectedCallback() {clearInterval(this.timer); window.removeEventListener("beforeunload", this.onLeave); this.started = false; this.previewEpoch++;}
@@ -108,7 +120,7 @@ class ESPDeckPanel extends HTMLElement {
       <div id="notice" role="status" aria-live="polite"></div><div class="workspace"><section class="card"><h2>Your deck</h2><p class="muted">Select a key to edit. Drag keys to swap, or use the controls below.</p>
       <div class="deck" role="group" aria-label="15 keys, five columns and three rows">${this.layout.keys.map((key, i) => `<button class="key" data-key="${i}" aria-label="Key ${i + 1}" aria-pressed="${i === this.selected}" draggable="true"><canvas width="72" height="72"></canvas><small>${i + 1}</small></button>`).join("")}</div>
       <div class="row keyops"><label>Destination<select id="destination">${this.layout.keys.map((_, i) => `<option value="${i}" ${i === (this.selected + 1) % 15 ? "selected" : ""}>Key ${i + 1}</option>`).join("")}</select></label><button id="move" data-work>Move</button><button id="swap" data-work>Swap</button><button id="copy" data-work>Copy</button><button id="clear" data-work>Clear key</button></div>
-      <label>Preview state<select id="preview-state">${["base", "live", "on", "off", "unavailable"].map(v => `<option ${this.variant === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label>Preview state<select id="preview-state">${["base", "live", "on", "off", "selected", "unavailable"].map(v => `<option ${this.variant === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
       <p id="status-text" class="muted"></p><div class="row"><button id="retry" data-work>Retry synchronization</button><a href="/config/integrations/integration/esp_deck">Repair / integration settings</a></div>
       <details><summary>Library settings & backup</summary>${this.status.capabilities?.artwork_upload === "png_chunks_v1" ? '<p class="muted">Artwork is sent securely to your deck automatically. No artwork address is needed.</p>' : ''}<details ${this.status.capabilities?.artwork_upload === "png_chunks_v1" ? '' : 'open'}><summary>HTTP artwork settings (advanced)</summary><label>Home Assistant address reachable by the deck<input id="origin" value="${escape(this.library.origin)}" placeholder="http://homeassistant.local:8123"></label><p class="muted">v1 firmware must already allow this origin. Changing this address does not provision the device. Plain HTTP artwork should be non-sensitive.</p><div class="row"><button id="set-origin" data-work>Save address</button><button id="revoke" data-work>Revoke download links</button></div></details><button id="collect" data-work>Remove unused artwork</button><p class="muted">Saved draft, applied and backup artwork is retained. Recent transfers have a two-minute grace period.</p><div class="row"><button id="export">Export draft</button><button id="export-applied">Export applied</button><button id="restore" data-work>Restore backup to draft</button></div><label>Import layout<input type="file" id="import" accept="application/json,.json"></label><p class="muted">Exports contain bindings and artwork hashes, without download credentials or source images. Keep them private. Artwork must be available in this deck’s library when importing.</p></details>
       </section><section class="card" id="editor"></section></div></main>`;
@@ -202,6 +214,35 @@ class ESPDeckPanel extends HTMLElement {
   download(document) {const url = URL.createObjectURL(new Blob([JSON.stringify(document, null, 2)], {type: "application/json"})); const link = documentElement("a"); link.href = url; link.download = "esp-deck-layout.json"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);}
   entities(domains) {return Object.values(this.hass.states).filter(s => !domains || domains.includes(s.entity_id.split(".")[0])).sort((a, b) => a.entity_id.localeCompare(b.entity_id));}
   entityOptions(current, domains) {const entries = this.entities(domains); if (current && !entries.some(s => s.entity_id === current)) entries.unshift({entity_id: current, attributes: {friendly_name: "Missing entity"}}); return `<option value="">None</option>${entries.map(s => `<option value="${escape(s.entity_id)}" ${s.entity_id === current ? "selected" : ""}>${escape(s.attributes.friendly_name || s.entity_id)} · ${escape(s.entity_id)}</option>`).join("")}`;}
+  optionValues(entity) {
+    const options = this.hass.states[entity]?.attributes.options;
+    return Array.isArray(options) ? options.filter(value => typeof value === "string") : [];
+  }
+  fillOptions(select, current) {
+    const values = this.optionValues(select.dataset.optionEntity);
+    const prompt = new Option(values.length ? "Choose an option" : "No options available");
+    prompt.disabled = true;
+    select.replaceChildren(prompt);
+    for (const value of values) select.add(new Option(value || "(empty)", value, false, value === current));
+    if (typeof current === "string" && !values.includes(current)) {
+      const saved = new Option(`${current} (unavailable)`, current, false, true);
+      saved.disabled = true;
+      select.add(saved);
+    }
+    if (current == null) select.selectedIndex = 0;
+  }
+  optionPicker(id, labelText, entity, current) {
+    const field = this.$(`#${id}-field`);
+    field.replaceChildren();
+    if (!entity) return null;
+    const label = document.createElement("label"), select = document.createElement("select");
+    select.id = id;
+    select.dataset.optionEntity = entity;
+    this.fillOptions(select, current);
+    label.append(labelText, select);
+    field.append(label);
+    return select;
+  }
   renderEditor() {
     const key = this.layout.keys[this.selected];
     this.$("#editor").innerHTML = `<h2>Key ${this.selected + 1}</h2><div class="preview-row"><canvas id="large-preview" class="large-preview" width="72" height="72"></canvas><p class="muted">Preview only.<br>Selecting a key never runs its action.<br><small>Bundled glyphs · fixed bottom label</small></p></div><div class="tabs" role="tablist">${["binding", "appearance", "state rules"].map(tab => `<button role="tab" aria-selected="${this.tab === tab}" data-tab="${tab}">${tab[0].toUpperCase() + tab.slice(1)}</button>`).join("")}</div><div id="fields"></div>`;
@@ -214,8 +255,34 @@ class ESPDeckPanel extends HTMLElement {
   }
   renderBinding(key) {
     const current = entityId(key.press?.target?.entity_id?.[0]);
-    this.$("#fields").innerHTML = `<label>Entity preset<select id="preset-entity">${this.entityOptions(current, ["light", "switch", "input_boolean", "script", "scene"])}</select></label><button id="preset" class="primary" data-work>Use preset</button><p class="muted">Lights and switches get toggle actions and on/off/unavailable colors. Scripts and scenes run on press. A preset replaces this key’s current configuration.</p><label>Binding mode<select id="mode"><option value="managed" ${key.mode === "managed" ? "selected" : ""}>Managed actions</option><option value="automation" ${key.mode === "automation" ? "selected" : ""}>Home Assistant automation</option></select></label><div id="edges"></div>`;
-    this.$("#preset").onclick = () => this.run(async () => {const id = this.$("#preset-entity").value; if (!id) throw Error("Select an entity first"); const label = key.visual.text || (this.hass.states[id]?.attributes.friendly_name || id.split(".")[1]).slice(0, 24); const result = await this.command("preset", {entity_id: id, label}); this.edit(() => {this.layout.keys[this.selected] = result.key;}, true);});
+    const domains = ["light", "switch", "input_boolean", "script", "scene", "select", "input_select"];
+    this.$("#fields").innerHTML = `
+      <label>Entity preset<select id="preset-entity">${this.entityOptions(current, domains)}</select></label>
+      <div id="preset-option-field"></div><button id="preset" class="primary" data-work>Use preset</button>
+      <p class="muted">Lights and switches toggle. Scripts and scenes run on press. Dropdown keys highlight when their option is active. A preset replaces this key’s configuration.</p>
+      <label>Binding mode<select id="mode">
+        <option value="managed" ${key.mode === "managed" ? "selected" : ""}>Managed actions</option>
+        <option value="automation" ${key.mode === "automation" ? "selected" : ""}>Home Assistant automation</option>
+      </select></label><div id="edges"></div>`;
+    const presetEntity = this.$("#preset-entity");
+    const showPresetOption = () => {
+      const id = presetEntity.value, action = selectAction(id);
+      this.optionPicker("preset-option", "Preset option", action && id,
+        id === current && key.press?.action === action ? key.press.data.option : undefined);
+    };
+    presetEntity.onchange = showPresetOption;
+    showPresetOption();
+    this.$("#preset").onclick = () => this.run(async () => {
+      const id = presetEntity.value, picker = this.$("#preset-option");
+      if (!id) throw Error("Select an entity first");
+      if (picker && picker.selectedOptions[0]?.disabled) throw Error("invalid_select_option");
+      const name = picker?.value || this.hass.states[id]?.attributes.friendly_name || id.split(".")[1];
+      const label = key.visual.text || Array.from(name).slice(0, 24).join("");
+      const parameters = {entity_id: id, label};
+      if (picker) parameters.option = picker.value;
+      const result = await this.command("preset", parameters);
+      this.edit(() => {this.layout.keys[this.selected] = result.key;}, true);
+    });
     this.$("#mode").onchange = event => this.edit(k => {k.mode = event.target.value; if (k.mode === "automation") {k.press = null; k.release = null; delete k.navigation;}}, true);
     if (this.layout.version === 2 && this.status.capabilities?.input_correlation === "pull_context_v2") {
       const label = document.createElement("label"); label.textContent = "Navigation / modifier";
@@ -227,18 +294,87 @@ class ESPDeckPanel extends HTMLElement {
       if (key.navigation) {this.$("#edges").textContent = "This key controls pages or overlays. A momentary overlay ends when this accepted press is released."; return;}
     }
     if (key.mode === "automation") {this.$("#edges").innerHTML = `<p>Use the <code>esp_deck_key</code> event in an <a href="/config/automation/dashboard">HA automation</a>. Filter entry_id <code>${escape(this.entry)}</code>, key <code>${this.selected}</code>, and edge <code>press</code> or <code>release</code>. Managed actions are disabled for this key.</p>`; return;}
+    const actions = new Set(Object.entries(this.hass.services).filter(([domain]) => domain !== "esp_deck")
+      .flatMap(([domain, services]) => Object.keys(services).map(service => `${domain}.${service}`)));
+    for (const binding of [key.press, key.release]) if (binding) actions.add(binding.action);
+    const sortedActions = [...actions].sort();
     this.$("#edges").innerHTML = ["press", "release"].map(edge => {
-      const binding = key[edge]; const targets = binding?.target?.entity_id || [];
-      return `<details ${edge === "press" ? "open" : ""}><summary>${edge === "press" ? "Press action" : "Release action (optional)"}</summary><label>Target entity<select id="${edge}-entity">${this.entityOptions(entityId(targets[0]))}</select></label><label>Action<select id="${edge}-action"><option value="">None</option>${Object.entries(this.hass.services).flatMap(([domain, services]) => Object.keys(services).filter(s => domain !== "esp_deck").map(service => `${domain}.${service}`)).sort().map(action => `<option ${binding?.action === action ? "selected" : ""}>${escape(action)}</option>`).join("")}</select></label><details><summary>Advanced action data (JSON)</summary><textarea id="${edge}-data" rows="3" aria-label="${edge} action data">${escape(JSON.stringify(binding?.data || {}, null, 2))}</textarea><p class="muted">Use <a href="/config/script/dashboard">HA scripts</a> for conditions, delays and multiple actions.${targets.length > 1 ? " This binding has multiple targets; choosing an entity replaces the target list." : ""}</p></details></details>`;
+      const binding = key[edge], targets = binding?.target?.entity_id || [];
+      return `<details ${edge === "press" ? "open" : ""}>
+        <summary>${edge === "press" ? "Press action" : "Release action (optional)"}</summary>
+        <label>Target entity<select id="${edge}-entity">${this.entityOptions(entityId(targets[0]))}</select></label>
+        <div id="${edge}-option-field"></div>
+        <label>Action<select id="${edge}-action"><option value="">None</option>${sortedActions.map(action =>
+          `<option ${binding?.action === action ? "selected" : ""}>${escape(action)}</option>`).join("")}</select></label>
+        <details><summary>Advanced action data (JSON)</summary>
+          <textarea id="${edge}-data" rows="3" aria-label="${edge} action data">${escape(JSON.stringify(binding?.data || {}, null, 2))}</textarea>
+          <p class="muted">Use <a href="/config/script/dashboard">HA scripts</a> for conditions, delays and multiple actions.${targets.length > 1 ? " This binding has multiple targets; choosing an entity replaces the target list." : ""}</p>
+        </details></details>`;
     }).join("");
-    for (const edge of ["press", "release"]) {
-      const update = changedTarget => {
-        try {const target = this.$(`#${edge}-entity`).value, action = this.$(`#${edge}-action`).value, data = JSON.parse(this.$(`#${edge}-data`).value); this.edit(k => {k[edge] = action ? {action, data, target: {entity_id: changedTarget ? (target ? [{entity_id: target}] : []) : (k[edge]?.target?.entity_id || (target ? [{entity_id: target}] : []))}} : null;});} catch {this.notice("Action data must be valid JSON.", true);}
-      };
-      this.$(`#${edge}-entity`).onchange = () => update(true);
-      this.$(`#${edge}-action`).onchange = () => update(false);
-      this.$(`#${edge}-data`).onchange = () => update(false);
-    }
+    for (const edge of ["press", "release"]) this.bindEdge(key, edge);
+  }
+  bindEdge(key, edge) {
+    const entity = this.$(`#${edge}-entity`), service = this.$(`#${edge}-action`), json = this.$(`#${edge}-data`);
+    const showOption = () => {
+      const target = service.value === selectAction(entity.value) ? entity.value : null;
+      const picker = this.optionPicker(`${edge}-option`, "Target option", target, key[edge]?.data.option);
+      if (picker) picker.onchange = () => update("option");
+    };
+    const update = field => {
+      let data;
+      try {data = JSON.parse(json.value);} catch {}
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        this.notice("Action data must be a JSON object.", true);
+        return;
+      }
+      const previous = key[edge], previousTargets = previous?.target.entity_id || [];
+      const oldEntity = entityId(previousTargets[0]), id = entity.value, optionAction = selectAction(id);
+      let action = service.value;
+      if (field === "entity" && optionAction) {
+        if (action !== optionAction) data = {};
+        action = optionAction;
+      } else if (field === "entity" && previous && action === selectAction(oldEntity)) {
+        action = "";
+      }
+      const selecting = action === optionAction;
+      if (selecting) {
+        if (field === "option") data.option = this.$(`#${edge}-option`).value;
+        if (field === "entity" || field === "action") {
+          const options = this.optionValues(id);
+          if (!options.includes(data.option)) {
+            const active = this.hass.states[id]?.state;
+            data.option = options.includes(active) ? active : options[0];
+          }
+        }
+        if (typeof data.option !== "string") {
+          this.renderBinding(key);
+          this.notice(messages.invalid_select_option, true);
+          return;
+        }
+      } else if (previous && previous.action === selectAction(oldEntity) && action !== previous.action) {
+        delete data.option;
+      }
+      const targets = field === "entity" || !previous ? (id ? [{entity_id: id}] : []) : previousTargets;
+      this.edit(k => {
+        k[edge] = action ? {action, data, target: {entity_id: targets}} : null;
+        if (selecting && (field === "entity" || field === "action")) {
+          if (!k.state) {
+            k.state = newStateRule(targets[0]);
+          } else if (entityId(k.state.entity) === oldEntity && id !== oldEntity && boundSelectOption(k) === undefined) {
+            k.state.entity = targets[0];
+            k.state.selected ??= newStateRule(targets[0]).selected;
+          }
+        }
+      });
+      if (action && ![...service.options].some(o => o.value === action)) service.add(new Option(action, action));
+      service.value = action;
+      json.value = JSON.stringify(data, null, 2);
+      showOption();
+    };
+    entity.onchange = () => update("entity");
+    service.onchange = () => update("action");
+    json.onchange = () => update("data");
+    showOption();
   }
   appearanceFields(visual, prefix) {
     return `<label>Label<textarea id="${prefix}text" maxlength="48" rows="2">${escape(visual.text)}</textarea></label><div class="row"><label>Font size<select id="${prefix}font">${[12, 16, 20].map(n => `<option ${Number(visual.font) === n ? "selected" : ""}>${n}</option>`).join("")}</select></label><label>Image fit<select id="${prefix}fit">${["contain", "crop"].map(v => `<option ${visual.fit === v ? "selected" : ""}>${v}</option>`).join("")}</select></label></div><div class="row">${[["text_color", "Text color"], ["outline_color", "Outline color"], ["background_color", "Background"]].map(([field, title]) => `<label>${title}<input type="color" id="${prefix}${field}" value="${escape(visual[field])}"></label>`).join("")}</div>`;
@@ -274,15 +410,22 @@ class ESPDeckPanel extends HTMLElement {
   }
   selectAsset(asset_id) {this.edit(k => Object.assign(k.visual, {asset_id, image_url: "", image_revision: ""}), true);}
   renderRules(key) {
-    this.ruleVariant ||= "on";
-    this.$("#fields").innerHTML = `<label>State source<select id="state-entity">${this.entityOptions(entityId(key.state?.entity))}</select></label><p class="muted">Rules follow the actual entity state. Unknown states use “unavailable”. Unchanged artwork is reused when only the label changes.</p>${key.state ? `<label>Edit state<select id="rule-variant">${["on", "off", "unavailable"].map(v => `<option ${this.ruleVariant === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>${this.appearanceFields({...defaults, ...key.visual, ...key.state[this.ruleVariant]}, "s-")}<label>State artwork<select id="state-art"><option value="inherit">Use base artwork</option><option value="clear">No image</option>${this.library.variants.map(v => `<option value="${v.asset_id}">${v.asset_id.slice(0, 8)}</option>`).join("")}</select></label><button id="reset-rule">Reset this state to base appearance</button>` : ""}`;
-    this.$("#state-entity").onchange = event => this.edit(k => {k.state = event.target.value ? {entity: {entity_id: event.target.value}, on: {}, off: {}, unavailable: {}} : null;}, true);
+    const variants = key.state?.selected ? ["selected", "unavailable"] : ["on", "off", "unavailable"];
+    // Older layouts can use a select as a binary state source until a selected patch is added.
+    if (!key.state?.selected && selectAction(entityId(key.state?.entity))) variants.push("selected");
+    if (!variants.includes(this.ruleVariant)) this.ruleVariant = variants[0];
+    const option = boundSelectOption(key);
+    const hint = this.ruleVariant !== "selected" ? "Rules follow the actual entity state. Unknown states use “unavailable”."
+      : option === undefined ? "Choose a target option for this state source in Binding."
+      : `This key uses the selected appearance when the source is “${escape(option)}”. Other inputs use the base appearance.`;
+    this.$("#fields").innerHTML = `<label>State source<select id="state-entity">${this.entityOptions(entityId(key.state?.entity))}</select></label><p class="muted">${hint}</p>${key.state ? `<label>Edit state<select id="rule-variant">${variants.map(v => `<option ${this.ruleVariant === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>${this.appearanceFields({...defaults, ...key.visual, ...key.state[this.ruleVariant]}, "s-")}<label>State artwork<select id="state-art"><option value="inherit">Use base artwork</option><option value="clear">No image</option>${this.library.variants.map(v => `<option value="${v.asset_id}">${v.asset_id.slice(0, 8)}</option>`).join("")}</select></label><button id="reset-rule">Reset this state to base appearance</button>` : ""}`;
+    this.$("#state-entity").onchange = event => this.edit(k => {k.state = event.target.value ? newStateRule({entity_id: event.target.value}) : null;}, true);
     if (!key.state) return;
     this.$("#rule-variant").onchange = event => {this.ruleVariant = event.target.value; this.variant = this.ruleVariant; this.render();};
-    this.bindAppearance("s-", (k, field, value) => {k.state[this.ruleVariant][field] = value; this.variant = this.ruleVariant; this.$("#preview-state").value = this.variant;});
-    const patch = key.state[this.ruleVariant];
+    this.bindAppearance("s-", (k, field, value) => {(k.state[this.ruleVariant] ??= {})[field] = value; this.variant = this.ruleVariant; this.$("#preview-state").value = this.variant;});
+    const patch = key.state[this.ruleVariant] || {};
     this.$("#state-art").value = patch.asset_id || (patch.image_url === "" ? "clear" : "inherit");
-    this.$("#state-art").onchange = event => this.edit(k => {const v = k.state[this.ruleVariant]; delete v.asset_id; delete v.image_url; delete v.image_revision; if (event.target.value !== "inherit") Object.assign(v, {asset_id: event.target.value === "clear" ? "" : event.target.value, image_url: "", image_revision: ""}); this.variant = this.ruleVariant;}, true);
+    this.$("#state-art").onchange = event => this.edit(k => {const v = k.state[this.ruleVariant] ??= {}; delete v.asset_id; delete v.image_url; delete v.image_revision; if (event.target.value !== "inherit") Object.assign(v, {asset_id: event.target.value === "clear" ? "" : event.target.value, image_url: "", image_revision: ""}); this.variant = this.ruleVariant;}, true);
     this.$("#reset-rule").onclick = () => this.edit(k => {k.state[this.ruleVariant] = {};}, true);
   }
   async pixels(asset_id) {

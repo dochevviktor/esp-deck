@@ -29,17 +29,27 @@ Select a key in the front-view 5-column × 3-row grid. The editor labels the key
 1–15; the underlying advanced automation indices remain 0–14. Selecting a key,
 choosing a preview state, editing or applying a preset never executes its action.
 
-- **Binding:** choose a light, switch, input boolean, script or scene preset.
-  Alternatively select press/release actions and target entities. JSON action data
-  is optional; complex logic belongs in an HA script. Automation mode exposes
+- In **Binding**, choose a light, switch, input boolean, dropdown, script or scene preset.
+  You can also choose press/release actions and target entities. Select and input
+  select entities offer their current choices under **Target option**. For other
+  action parameters, use the advanced JSON field or an HA script. Automation mode exposes
   the existing `esp_deck_key` event and disables managed bindings for that key.
 - **Appearance:** upload PNG/JPEG artwork, choose contain/crop, zoom and horizontal/
   vertical offset, then update the crop preview. Set the dynamic label, font
   12/16/20, text/outline/background colors. Text position stays at v1's fixed
   bottom alignment; positioning and pages/layers are P8.
-- **State rules:** select an actual HA entity and override the on/off/unavailable
-  appearance. Unspecified fields inherit the base tile. A state can inherit,
+- In **State rules**, choose the HA entity that drives the key’s appearance.
+  Toggle presets offer **on**, **off** and **unavailable**. Dropdown presets
+  offer **selected** and **unavailable**. Unspecified fields inherit the base tile. A state can inherit,
   clear or select library artwork independently of its label.
+
+For a monitor input selector, choose the monitor under **Binding → Entity preset**,
+pick **DP** under **Preset option**, and click **Use preset**. Repeat on a second
+key with **HDMI1**. Under **State rules → Edit state → selected**, set the
+background color you want for the active input, then **Apply**. The matching
+key highlights whenever Home Assistant reports that input, including changes
+made outside the deck. Other inputs use the base appearance. To rebind a key,
+change **Target option** under its press action.
 
 Drag keys to swap, or choose a destination and use Move/Swap/Copy. Move inserts
 the selected key at the destination and shifts the intervening keys. Clear and

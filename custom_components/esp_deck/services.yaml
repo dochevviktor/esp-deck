@@ -122,7 +122,7 @@ select_page:
         text:
 preset:
   name: Build entity preset
-  description: Return one key configuration for a light, switch, input boolean, script or scene. Does not save or execute it.
+  description: Build a key configuration for a toggle, dropdown option, script or scene.
   fields:
     entry_id: *entry
     entity_id:
@@ -130,7 +130,12 @@ preset:
       required: true
       selector:
         entity:
-          domain: [light, switch, input_boolean, script, scene]
+          domain: [light, switch, input_boolean, script, scene, select, input_select]
+    option:
+      name: Target option
+      description: Choose the exact option value to bind for a select or input select entity.
+      selector:
+        text:
     label:
       name: Label
       required: true

@@ -1,6 +1,26 @@
 export const defaults = {image_url: "", image_revision: "", asset_id: "", text: "", font: 16,
   text_color: "#FFFFFF", outline_color: "#000000", background_color: "#000000", fit: "contain"};
 export const positioning = {text_x: 3, text_y: 3, text_width: 66, text_height: 66, text_align: 1, text_valign: 2};
+export const entityId = ref => typeof ref === "string" ? ref : ref?.entity_id || "";
+export function selectAction(entity) {
+  const domain = entity.split(".")[0];
+  return ["select", "input_select"].includes(domain) ? `${domain}.select_option` : null;
+}
+export function boundSelectOption(key) {
+  const source = key.state?.entity, action = selectAction(entityId(source));
+  if (!action) return undefined;
+  for (const binding of [key.press, key.release]) {
+    if (binding?.action !== action || typeof binding.data?.option !== "string") continue;
+    const matches = binding.target.entity_id.some(target => source.registry_id && target.registry_id
+      ? source.registry_id === target.registry_id : entityId(source) === entityId(target));
+    if (matches) return binding.data.option;
+  }
+}
+export function newStateRule(entity) {
+  if (selectAction(entityId(entity))) return {entity, selected: {background_color: "#176B32"},
+    unavailable: {text: "Unavailable", background_color: "#5C2525"}};
+  return {entity, on: {}, off: {}, unavailable: {}};
+}
 export function pageKeys(layout, page, overlay) {
   if (layout.version === 1) return layout.keys;
   const base = layout.pages.find(p => p.id === page)?.keys || layout.pages[0].keys;
@@ -24,9 +44,10 @@ export function rearrange(layout, from, to, operation) {
 }
 export function previewVisual(key, variant, states) {
   if (variant === "live" && key.state) {
-    const name = typeof key.state.entity === "string" ? key.state.entity : key.state.entity.entity_id;
-    const state = states[name]?.state;
-    variant = ["on", "off"].includes(state) ? state : "unavailable";
+    const state = states[entityId(key.state.entity)]?.state;
+    if (state == null || state === "unknown" || state === "unavailable") variant = "unavailable";
+    else if (key.state.selected) variant = state === boundSelectOption(key) ? "selected" : "base";
+    else variant = ["on", "off"].includes(state) ? state : "unavailable";
   }
   return {...defaults, ...positioning, ...key.visual, ...(key.state?.[variant] || {})};
 }

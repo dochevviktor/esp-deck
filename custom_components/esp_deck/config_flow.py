@@ -9,8 +9,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector
 
 from .adapter import Adapter, AdapterError, candidates, discover, pin_references
-from .api import execute
-from .const import DOMAIN, KEY_COUNT, P4_AUTOMATION_IDS, P4_SCRIPTS
+from .api import execute, select_options
+from .const import DOMAIN, KEY_COUNT, P4_AUTOMATION_IDS, P4_SCRIPTS, PRESET_DOMAINS
 from .model import LayoutError, empty_layout, entity_preset, resolve_keys
 from .artwork import DATA_KEY
 
@@ -23,6 +23,14 @@ def known_manual_automations(hass):
 def select_schema(hass):
     return vol.Schema({vol.Required("device_id"): selector.SelectSelector({
         "options": [{"value": key, "label": name} for key, name in candidates(hass).items()], "mode": "dropdown"})})
+
+
+def add_option_field(hass, fields, errors, entity_id, option):
+    options = select_options(hass, entity_id)
+    if options is not None:
+        fields[vol.Optional("option")] = selector.SelectSelector({"options": options, "mode": "dropdown"})
+        if option not in options:
+            errors["option"] = "choose_select_option"
 
 
 class ESPDeckConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -47,16 +55,24 @@ class ESPDeckConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_handoff(self, user_input=None):
         errors = {}
+        fields = {
+            vol.Required("exclusive_control", default=False): selector.BooleanSelector(),
+            vol.Optional("disable_automations", default=known_manual_automations(self.hass)):
+                selector.EntitySelector({"domain": "automation", "multiple": True}),
+            vol.Optional("preset_entity"): selector.EntitySelector({"domain": list(PRESET_DOMAINS)}),
+            vol.Optional("label", default="Deck"): selector.TextSelector(),
+        }
         if user_input:
+            entity = user_input.get("preset_entity")
+            add_option_field(self.hass, fields, errors, entity, user_input.get("option"))
             if user_input.get("exclusive_control") is not True:
                 errors["base"] = "confirm_handoff"
-            else:
+            if not errors:
                 try:
                     await Adapter(self.hass, self.selection).probe()
-                    entity = user_input.get("preset_entity")
                     if entity:
                         layout = empty_layout()
-                        layout["keys"][0] = entity_preset(entity, user_input.get("label", "Deck"))
+                        layout["keys"][0] = entity_preset(entity, user_input.get("label", "Deck"), user_input.get("option"))
                         pin_references(self.hass, layout)
                     automations = user_input.get("disable_automations", [])
                     if any(not value.startswith("automation.") or self.hass.states.get(value) is None for value in automations):
@@ -73,17 +89,13 @@ class ESPDeckConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 else:
                     data = {**self.selection, "exclusive_control": True}
                     if entity:
-                        data.update(initial_entity=layout["keys"][0]["state"]["entity"]
-                                    if layout["keys"][0]["state"] else layout["keys"][0]["press"]["target"]["entity_id"][0],
-                                    initial_label=user_input.get("label", "Deck"))
+                        press = layout["keys"][0]["press"]
+                        data.update(initial_entity=press["target"]["entity_id"][0], initial_label=user_input.get("label", "Deck"))
+                        if "option" in press["data"]:
+                            data["initial_option"] = press["data"]["option"]
                     return self.async_create_entry(title=candidates(self.hass).get(data["device_id"], "ESP Deck"), data=data)
-        return self.async_show_form(step_id="handoff", errors=errors, data_schema=vol.Schema({
-            vol.Required("exclusive_control", default=False): selector.BooleanSelector(),
-            vol.Optional("disable_automations", default=known_manual_automations(self.hass)):
-                selector.EntitySelector({"domain": "automation", "multiple": True}),
-            vol.Optional("preset_entity"): selector.EntitySelector({"domain": ["light", "switch", "input_boolean", "script", "scene"]}),
-            vol.Optional("label", default="Deck"): selector.TextSelector(),
-        }))
+        return self.async_show_form(step_id="handoff", errors=errors,
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), user_input))
 
     async def async_step_reconfigure(self, user_input=None):
         entry = self._get_reconfigure_entry()
@@ -129,14 +141,26 @@ class ESPDeckOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_binding(self, user_input=None):
         errors = {}
+        fields = {
+            vol.Required("key", default="0"): selector.SelectSelector({"options": [str(i) for i in range(KEY_COUNT)]}),
+            vol.Required("entity_id"): selector.EntitySelector({"domain": list(PRESET_DOMAINS)}),
+            vol.Required("label", default="Deck"): selector.TextSelector(),
+            vol.Required("apply", default=True): selector.BooleanSelector(),
+        }
+        if pages := self.config_entry.runtime_data.repository.data["draft"].get("pages"):
+            fields[vol.Required("page", default=pages[0]["id"])] = selector.SelectSelector({
+                "options": [{"value": page["id"], "label": page["name"]} for page in pages]})
         if user_input:
+            add_option_field(self.hass, fields, errors, user_input["entity_id"], user_input.get("option"))
+        if user_input and not errors:
             try:
                 entry = self.config_entry
                 controller = entry.runtime_data
                 revision = controller.repository.data["draft_revision"]
                 layout = deepcopy(controller.repository.data["draft"])
                 key = int(user_input["key"])
-                resolve_keys(layout, user_input.get("page"))[key] = entity_preset(user_input["entity_id"], user_input["label"])
+                resolve_keys(layout, user_input.get("page"))[key] = entity_preset(
+                    user_input["entity_id"], user_input["label"], user_input.get("option"))
                 await execute(self.hass, "save_layout", {"entry_id": entry.entry_id, "layout": layout,
                                                        "expected_revision": revision})
                 if user_input.get("apply"):
@@ -145,16 +169,8 @@ class ESPDeckOptionsFlow(config_entries.OptionsFlow):
                 errors["base"] = "binding_failed"
             else:
                 return self.async_create_entry(data=dict(self.config_entry.options))
-        fields = {
-            vol.Required("key", default="0"): selector.SelectSelector({"options": [str(i) for i in range(KEY_COUNT)]}),
-            vol.Required("entity_id"): selector.EntitySelector({"domain": ["light", "switch", "input_boolean", "script", "scene"]}),
-            vol.Required("label", default="Deck"): selector.TextSelector(),
-            vol.Required("apply", default=True): selector.BooleanSelector(),
-        }
-        if pages := self.config_entry.runtime_data.repository.data["draft"].get("pages"):
-            fields[vol.Required("page", default=pages[0]["id"])] = selector.SelectSelector({
-                "options": [{"value": page["id"], "label": page["name"]} for page in pages]})
-        return self.async_show_form(step_id="binding", errors=errors, data_schema=vol.Schema(fields))
+        return self.async_show_form(step_id="binding", errors=errors,
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), user_input))
 
     async def async_step_repair(self, user_input=None):
         entry = self.config_entry

@@ -159,6 +159,62 @@ def test_editor_concurrent_drafts_keyboard_and_scene_preset(backend):
     lab.wait_for(lambda: state("light.example_lamp")["state"] == "on")
 
 
+def test_monitor_input_keys_highlight_the_reported_source(backend):
+    source = "select.monitor_source"
+    apply_layout(backend, {"version": 1, "keys": [{} for _ in range(15)]})
+    call("select.select_option", {"entity_id": source, "option": "DP"})
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        login(page)
+        page.locator("#preset-entity").select_option(source)
+        page.locator("#preset-option").select_option("DP")
+        page.get_by_role("button", name="Use preset", exact=True).click()
+        expect(page.locator("#press-option")).to_have_value("DP")
+
+        page.get_by_role("button", name="Key 2", exact=True).click()
+        page.locator("#press-entity").select_option(source)
+        expect(page.locator("#press-action")).to_have_value("select.select_option")
+        page.locator("#press-option").select_option("HDMI1")
+        page.get_by_role("tab", name="State rules", exact=True).click()
+        expect(page.locator("#state-entity")).to_have_value(source)
+        page.locator("#rule-variant").select_option("selected")
+        page.locator("#s-background_color").evaluate(
+            'input => { input.value = "#3377aa"; input.dispatchEvent(new Event("change")); }')
+        page.locator("#preview-state").select_option("live")
+        page.get_by_role("button", name="Apply", exact=True).click()
+        expect(page.locator("#draft-status")).to_have_text("Applied layout")
+
+        def corner(index):
+            return page.locator(f'[data-key="{index}"] canvas').evaluate(
+                'c => Array.from(c.getContext("2d").getImageData(0, 0, 1, 1).data).slice(0, 3)')
+
+        lab.wait_for(lambda: corner(0) == [23, 107, 50] and corner(1) == [0, 0, 0])
+        ready(backend)
+        initial = settled()["tiles"]
+        page.get_by_role("tab", name="Binding", exact=True).click()
+        page.get_by_role("button", name="Reload saved", exact=True).click()
+        expect(page.locator("#press-option")).to_have_value("HDMI1")
+        try:
+            call("input_select.set_options", {"entity_id": "input_select.monitor_input", "options": ["DP", "HDMI 2"]})
+            expect(page.locator("#press-option option:checked")).to_have_text("HDMI1 (unavailable)")
+        finally:
+            call("input_select.set_options", {"entity_id": "input_select.monitor_input", "options": ["DP", "HDMI1", "HDMI 2"]})
+        expect(page.locator("#press-option option:checked")).to_have_text("HDMI1")
+        browser.close()
+
+    control(masks=[1 << 1, 0])
+    lab.wait_for(lambda: state(source)["state"] == "HDMI1")
+    ready(backend)
+    switched = settled()["tiles"]
+    assert all(switched[i]["hash"] != initial[i]["hash"] for i in (0, 1))
+    call("input_select.select_option", {"entity_id": "input_select.monitor_input", "option": "DP"})
+    lab.wait_for(lambda: state(source)["state"] == "DP")
+    ready(backend)
+    restored = settled()["tiles"]
+    assert all(restored[i]["hash"] == initial[i]["hash"] for i in (0, 1))
+
+
 def test_real_upload_requires_auth_and_rejects_malformed_and_oversized(backend):
     url = lab.URL + "/api/esp_deck/upload/" + backend
     for payload, auth, expected in ((b"bad", False, 401), (b"bad", True, 400), (b"x" * (10 * 1024 * 1024 + 1), True, 400)):

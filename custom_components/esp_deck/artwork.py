@@ -21,7 +21,7 @@ import zlib
 
 from PIL import Image, ImageCms, ImageOps
 
-from .model import LayoutError, mapping
+from .model import LayoutError, all_keys, key_visuals, mapping
 
 DATA_KEY = "esp_deck_artwork"
 MAX_UPLOAD = 10 * 1024 * 1024
@@ -157,14 +157,7 @@ def normalize(payload, options):
 def asset_references(layout):
     if not layout:
         return set()
-    result = set()
-    from .model import all_keys
-    for key in all_keys(layout):
-        visuals = [key["visual"]]
-        if key["state"]:
-            visuals += [key["state"][state] for state in ("on", "off", "unavailable")]
-        result.update(v["asset_id"] for v in visuals if v.get("asset_id"))
-    return result
+    return {v["asset_id"] for key in all_keys(layout) for v in key_visuals(key) if v.get("asset_id")}
 
 
 def saved_references(repository):

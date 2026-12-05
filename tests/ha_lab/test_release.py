@@ -70,6 +70,7 @@ def test_installed_archive_brand_and_automatic_artwork_delivery(backend):
 
 def test_upgrade_actual_p8_code_to_release_preserves_pages_and_artwork(backend):
     payload = artifact()
+    files = package_release.inspect_archive(payload)
     before = command(backend, "get_layout")
     original = deepcopy(before["applied"])
     # Include normalized artwork, an inactive page and a sparse overlay.
@@ -92,14 +93,15 @@ def test_upgrade_actual_p8_code_to_release_preserves_pages_and_artwork(backend):
         command(backend, "select_page", page="other")
         ready(backend)
     finally:
-        ha_release.install(package_release.inspect_archive(payload), artifact=payload)
+        ha_release.install(files, artifact=payload)
     ready(backend)
     assert command(backend, "get_layout") == saved
     assert command(backend, "artwork_list") == library
     assert command(backend, "status")["active_page"] == "main"
     assert settled(0)["tiles"][0]["image_revision"] == main[0]["visual"]["asset_id"]
     lab.private_write(lab.LAB / "upgrade-result.json", json.dumps({
-        "from_commit": ha_release.UPGRADE_BASELINE, "from_version": "0.8.0", "to_version": "0.9.0",
+        "from_commit": ha_release.UPGRADE_BASELINE, "from_version": "0.8.0",
+        "to_version": json.loads(files["manifest.json"])["version"],
         "release_sha256": hashlib.sha256(payload).hexdigest(), "result": "passed",
         "preserved": ["draft", "applied", "backup", "pages", "overlays", "artwork", "bindings"],
     }, indent=2) + "\n")

@@ -19,7 +19,7 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "config/custom_components/esp_deck"
             manifest = release.extract_new(first, target)
-            self.assertEqual(manifest["version"], "0.9.0")
+            self.assertEqual(manifest, release.validate())
             self.assertEqual({p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()},
                              set(release.FILES))
             self.assertGreater((target / "frontend/esp-deck.js").stat().st_size, 100000)

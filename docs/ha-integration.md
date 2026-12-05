@@ -46,9 +46,9 @@ readback. Capability discovery is P8.
 The handoff form explicitly confirms exclusive visual ownership and lets you
 select existing automations to disable. It also stops any running instances of
 the three shipped P4 helper scripts. It preserves their YAML. Optionally choose
-a light, switch, input boolean, script or scene for key 0. Toggle presets use
+a light, switch, input boolean, select, input select, script or scene for key 0. Toggle presets use
 actual on/off/unavailable state for background feedback. Script/scene presets
-invoke `turn_on`. No HA entity ID is compiled into the ESP.
+invoke `turn_on`. For dropdown entities, choose the option the key should select.
 
 Open **ESP Deck** in the sidebar for the 5×3 editor, or use Configure →
 **Set an entity preset** to replace any key in the saved draft,
@@ -79,6 +79,13 @@ five. Each key contains `visual`, `mode`, `press`, `release` and `state`.
 Omitted visual fields get the v1 defaults; omitted bindings/rules are empty.
 State rules apply a visual patch over the base appearance, so labels can change
 without changing artwork identity.
+
+For a monitor input key, bind `select.select_option` to the monitor’s select
+entity with `"data": {"option": "HDMI1"}`. Use `input_select.select_option` for
+a dropdown helper. A `selected` patch on that state source applies when its
+reported value exactly matches the bound option. Another active option uses
+the base visual. A missing, unknown or unavailable source uses `unavailable`.
+If both edges set the same entity, the press option determines the highlight.
 
 One key, before normalization, can look like this:
 
@@ -206,7 +213,7 @@ system context. Services require response data:
 | `esp_deck.apply_layout` | `expected_revision` |
 | `esp_deck.export_layout` | Optional `which`: draft/applied/backup |
 | `esp_deck.import_layout` | `document`, `expected_revision` |
-| `esp_deck.preset` | `entity_id`, `label`; returns a key, without saving/firing |
+| `esp_deck.preset` | `entity_id`, `label` and, for dropdowns, an advertised `option` |
 | `esp_deck.sync` | None; explicit reconciliation/retry of failed tiles |
 | `esp_deck.status` | None; connection/render/binding state |
 | `esp_deck.artwork_list` | None; private library metadata and origin |

@@ -117,3 +117,15 @@ class ArtworkTests(unittest.TestCase):
         layout["keys"][0]["visual"].update(asset_id="", image_url="http://ha/api/esp_deck/artwork/secret/a.png", image_revision="v1")
         with self.assertRaisesRegex(art.LayoutError, "use_artwork_reference"):
             model.validate_layout(layout)
+
+    def test_selected_patch_retains_artwork_and_checks_position_capability(self):
+        model = importlib.import_module(package.__name__ + ".model")
+        key = model.entity_preset("select.monitor", "DP", "DP")
+        key["state"]["selected"].update(asset_id="b" * 64, text_align=0)
+        layout = model.empty_layout()
+        layout["keys"][0] = key
+        layout = model.validate_layout(layout)
+        self.assertEqual(art.asset_references(layout), {"b" * 64})
+        with self.assertRaisesRegex(model.LayoutError, "firmware_upgrade_required"):
+            model.require_capabilities(layout, {})
+        model.require_capabilities(layout, {"positioning": True})

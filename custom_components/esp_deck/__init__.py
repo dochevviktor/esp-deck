@@ -34,7 +34,8 @@ async def async_setup_entry(hass, entry):
     if repository.data["draft_revision"] == 0 and entry.data.get("initial_entity"):
         from .adapter import pin_references
         layout = empty_layout()
-        layout["keys"][0] = entity_preset(entry.data["initial_entity"], entry.data["initial_label"])
+        layout["keys"][0] = entity_preset(entry.data["initial_entity"], entry.data["initial_label"],
+                                          entry.data.get("initial_option"))
         await repository.save(pin_references(hass, validate_layout(layout)), 0)
         await repository.apply(1)
     entry.runtime_data = controller = DeckController(hass, entry, repository)

@@ -16,6 +16,7 @@
           "exclusive_control": "I have stopped competing visual writers and duplicate bindings",
           "disable_automations": "Manual automations to turn off",
           "preset_entity": "Optional key 0 entity",
+          "option": "Target option",
           "label": "Key 0 label"
         }
       },
@@ -44,6 +45,7 @@
       "native_action_failed": "The native status request failed. Check ESPHome connectivity and retry.",
       "session_changed": "The device restarted during setup. Retry.",
       "confirm_handoff": "Confirm that competing manual writers and duplicate bindings have been stopped.",
+      "choose_select_option": "Choose an option offered by this entity, or pick another entity.",
       "handoff_failed": "Could not stop the selected manual paths or validate the preset entity.",
       "binding_failed": "Could not save/apply this preset. Check the entity and integration status.",
       "artwork_failed": "The device could not verify or save this address. Check routing, scheme/port and the device clock/certificate for HTTPS.",
@@ -73,11 +75,12 @@
       },
       "binding": {
         "title": "Set an entity preset",
-        "description": "Replace one key in the draft with a light/switch toggle or script/scene action. On/off/unavailable feedback follows actual HA state. Applying activates the whole saved draft. Use the ESP Deck sidebar for the visual editor.",
+        "description": "Bind a key to a toggle, dropdown option, script or scene. Dropdown keys highlight when their option is active. Applying activates the whole saved draft.",
         "data": {
           "key": "Key (0–14, front view, left to right)",
           "page": "Page",
           "entity_id": "Entity",
+          "option": "Target option",
           "label": "Label",
           "apply": "Apply the draft"
         }
@@ -123,6 +126,7 @@
       "session_changed": "The device restarted during setup. Retry.",
       "confirm_handoff": "Confirm that competing manual writers and duplicate bindings have been stopped.",
       "handoff_failed": "Could not stop the selected manual paths or validate the preset entity.",
+      "choose_select_option": "Choose an option offered by this entity, or pick another entity.",
       "binding_failed": "Could not save/apply this preset. Check the entity and integration status.",
       "artwork_failed": "The device could not verify or save this address. Check routing, scheme/port and the device clock/certificate for HTTPS.",
       "incompatible_capabilities": "Firmware capabilities are incompatible. Install the current example 05 runtime firmware."

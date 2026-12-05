@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {deflateSync} from "node:zlib";
 import {renderPreview} from "../src/preview.js";
 import {decodeArtwork} from "../src/png.js";
-import {defaults, rearrange, previewVisual, blankKey, pageKeys, allKeys} from "../src/layout.js";
+import {defaults, rearrange, previewVisual, blankKey, pageKeys, allKeys, newStateRule} from "../src/layout.js";
 
 const source = readFileSync(new URL("../../components/stream_deck/render_font_data.cpp", import.meta.url), "utf8");
 const fonts = {};
@@ -58,6 +58,23 @@ test("state preview inherits artwork and tracks actual on/off/unavailable state"
   assert.equal(previewVisual(key, "live", {"light.desk": {state: "on"}}).text, "ON");
   assert.equal(previewVisual(key, "live", {}).text, "?");
   assert.equal(previewVisual(key, "off", {}).asset_id, key.visual.asset_id);
+});
+test("selected preview matches the bound option of the state source exactly", () => {
+  for (const domain of ["select", "input_select"]) {
+    const source = `${domain}.monitor`, state = newStateRule({entity_id: source});
+    const binding = option => ({action: `${domain}.select_option`, data: {option}, target: {entity_id: [source]}});
+    const key = {...blankKey(), state, press: binding("HDMI 1"), release: binding("DP")};
+    const color = current => previewVisual(key, "live", {[source]: {state: current}}).background_color;
+    for (const value of ["DP", "hdmi 1", "on", "off"]) assert.equal(color(value), key.visual.background_color);
+    assert.equal(color("HDMI 1"), state.selected.background_color);
+    for (const value of ["unavailable", "unknown", undefined]) assert.equal(color(value), state.unavailable.background_color);
+    key.press.target.entity_id = [`${domain}.other`];
+    assert.equal(color("HDMI 1"), key.visual.background_color);
+    assert.equal(color("DP"), state.selected.background_color);
+    key.release.data.option = "off";
+    assert.equal(color("off"), state.selected.background_color);
+    assert.equal(previewVisual(key, "selected", {}).background_color, state.selected.background_color);
+  }
 });
 test("PNG preview preserves every RGBA byte across all five filters", async () => {
   const raw = Buffer.alloc(72 * 289), expected = Buffer.alloc(72 * 288);

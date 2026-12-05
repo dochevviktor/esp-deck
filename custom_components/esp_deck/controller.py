@@ -17,7 +17,7 @@ from homeassistant.util.dt import utcnow
 from .adapter import Adapter, AdapterError, resolve_reference
 from .const import DOMAIN, EVENT_KEY, KEY_COUNT, MAX_REVISION, SIGNAL_STATUS, POSITION_DEFAULTS
 from .artwork import DATA_KEY
-from .model import LayoutError, require_capabilities
+from .model import LayoutError, require_capabilities, state_variant
 from .advanced import AdvancedController
 
 
@@ -206,11 +206,12 @@ class DeckController(AdvancedController):
                 entity_id = resolve_reference(self.hass, rule["entity"])
                 self.watched.add(entity_id)
                 state = self.hass.states.get(entity_id)
-                variant = state.state if state and state.state in ("on", "off") else "unavailable"
+                variant = state_variant(key, state.state if state else None)
             except AdapterError:
                 variant = "unavailable"
                 self.binding_error = "entity_missing_or_disabled"
-            result.update(rule[variant])
+            if variant:
+                result.update(rule[variant])
         if library := self.hass.data.get(DATA_KEY):
             return library.resolve(self.entry.entry_id, result,
                                    direct=self.capabilities.get("artwork_upload") == "png_chunks_v1")

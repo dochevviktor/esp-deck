@@ -14,7 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service import async_register_admin_service
 
 from .adapter import pin_references, resolve_reference
-from .const import DOMAIN
+from .const import DOMAIN, SELECT_DOMAINS
 from .artwork import DATA_KEY
 from .model import LayoutError, bounded_json, entity_preset, mapping, references, validate_layout, require_capabilities
 
@@ -24,7 +24,7 @@ OPERATIONS = {
     "apply_layout": {vol.Required("expected_revision"): int},
     "export_layout": {vol.Optional("which", default="draft"): vol.In(("draft", "applied", "backup"))},
     "import_layout": {vol.Required("document"): dict, vol.Required("expected_revision"): int},
-    "preset": {vol.Required("entity_id"): str, vol.Required("label"): str},
+    "preset": {vol.Required("entity_id"): str, vol.Required("label"): str, vol.Optional("option"): str},
     "artwork_list": {},
     "artwork_variant": {vol.Required("source_id"): str, vol.Required("transform"): dict},
     "artwork_configure": {vol.Required("origin"): str},
@@ -33,6 +33,15 @@ OPERATIONS = {
     "artwork_delete": {vol.Required("asset_id"): str},
     "select_page": {vol.Required("page"): str},
 }
+
+
+def select_options(hass, entity_id):
+    """Return advertised option values, or None for a different entity domain."""
+    if not entity_id or entity_id.partition(".")[0] not in SELECT_DOMAINS:
+        return None
+    state = hass.states.get(entity_id)
+    options = state.attributes.get("options") if state else None
+    return [value for value in options if isinstance(value, str)] if isinstance(options, (list, tuple)) else []
 
 
 def controller(hass, entry_id):
@@ -117,7 +126,11 @@ async def _execute_locked(hass, deck, operation, data):
                         pass
         return result
     if operation == "preset":
-        layout = {"version": 1, "keys": [entity_preset(data["entity_id"], data["label"])] + [{}] * 14}
+        options = select_options(hass, data["entity_id"])
+        if options is not None and data.get("option") not in options:
+            raise LayoutError("invalid_select_option")
+        key = entity_preset(data["entity_id"], data["label"], data.get("option"))
+        layout = {"version": 1, "keys": [key] + [{}] * 14}
         return {"key": pin_references(hass, validate_layout(layout))["keys"][0]}
     if operation == "export_layout":
         document = repo.export(data.get("which", "draft"))
